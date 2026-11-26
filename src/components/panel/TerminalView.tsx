@@ -134,12 +134,9 @@ function TerminalCanvas(): ReactNode {
 
 function TerminalPlaceholder(): ReactNode {
   const status = useDebugStore((state) => state.status);
-  const activeConfig = useDebugStore((state) => state.activeConfig);
   const terminal = useDebugStore((state) => state.terminal);
-  const openLaunchJson = useDebugStore((state) => state.openLaunchJson);
 
   const sessionActive = status !== 'inactive' && status !== 'error' && status !== 'terminated';
-  const usingInternalConsole = activeConfig?.console !== 'integratedTerminal';
 
   return (
     <div className="terminal-placeholder">
@@ -154,23 +151,17 @@ function TerminalPlaceholder(): ReactNode {
           <>
             <div className="terminal-placeholder-title">Integrated terminal</div>
             <div className="terminal-placeholder-text">
-              Start a debug session whose configuration sets{' '}
-              <code>&quot;console&quot;: &quot;integratedTerminal&quot;</code> to give the program a
-              real terminal for stdin, stdout and stderr.
+              Enable <strong>Terminal stdin</strong> in Local Run to attach a pty for program
+              stdin, stdout and stderr.
             </div>
           </>
-        ) : usingInternalConsole ? (
+        ) : !terminal.enabled ? (
           <>
             <div className="terminal-placeholder-title">Program stdin is not attached</div>
             <div className="terminal-placeholder-text">
-              This configuration uses the internal console, which has no stdin (VS Code&apos;s
-              default has the same limitation). Set{' '}
-              <code>&quot;console&quot;: &quot;integratedTerminal&quot;</code> in launch.json to
-              attach the program to a pty.
+              This session started without a pty. Enable <strong>Terminal stdin</strong> in Local
+              Run and restart to interact with the program here.
             </div>
-            <button className="link" onClick={() => void openLaunchJson()}>
-              Open launch.json
-            </button>
           </>
         ) : (
           <>

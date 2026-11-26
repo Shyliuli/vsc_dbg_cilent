@@ -43,16 +43,6 @@ export function Breadcrumbs(props: { tab: EditorTab | undefined }): ReactNode {
     );
   }
 
-  if (tab.kind === 'launch') {
-    return (
-      <div className="breadcrumbs">
-        <span className="breadcrumb">.vscode</span>
-        <Codicon name="chevron-right" className="breadcrumb-separator" />
-        <span className="breadcrumb">launch.json</span>
-      </div>
-    );
-  }
-
   return (
     <div className="breadcrumbs">
       <Codicon name={tab.kind === 'disassembly' ? 'debug-line-by-line' : tab.kind === 'memory' ? 'chip' : 'debug-alt'} className="breadcrumb-icon" />

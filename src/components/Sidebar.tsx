@@ -1,3 +1,4 @@
+// AGENT SAFETY: 个人自用软件
 import { useCallback, type ReactNode } from 'react';
 
 import { useDebugStore } from '../debug/store.ts';
@@ -12,7 +13,6 @@ export function Sidebar(): ReactNode {
   const setSidebarWidth = useDebugStore((state) => state.setSidebarWidth);
   const refreshExplorer = useDebugStore((state) => state.refreshExplorer);
   const collapseExplorer = useDebugStore((state) => state.collapseExplorer);
-  const openLaunchJson = useDebugStore((state) => state.openLaunchJson);
   const setContextMenu = useDebugStore((state) => state.setContextMenu);
   const setInlineValuesEnabled = useDebugStore((state) => state.setInlineValuesEnabled);
   const inlineValuesEnabled = useDebugStore((state) => state.inlineValuesEnabled);
@@ -60,33 +60,27 @@ export function Sidebar(): ReactNode {
               </button>
             </>
           ) : (
-            <>
-              <button title="Open launch.json" onClick={() => void openLaunchJson()}>
-                <Codicon name="gear" />
-              </button>
-              <button
-                title="Views and More Actions…"
-                onClick={(event) => {
-                  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-                  setContextMenu({
-                    x: rect.right - 220,
-                    y: rect.bottom + 2,
-                    items: [
-                      { label: 'Open launch.json', action: () => void openLaunchJson() },
-                      {
-                        label: inlineValuesEnabled ? 'Hide Inline Values' : 'Show Inline Values',
-                        action: () => setInlineValuesEnabled(!inlineValuesEnabled),
-                      },
-                      { separator: true },
-                      { label: 'Clear Debug Console', action: () => clearConsole() },
-                      { label: 'Show DAP Trace', action: () => void showDapTrace() },
-                    ],
-                  });
-                }}
-              >
-                <Codicon name="ellipsis" />
-              </button>
-            </>
+            <button
+              title="Views and More Actions…"
+              onClick={(event) => {
+                const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                setContextMenu({
+                  x: rect.right - 220,
+                  y: rect.bottom + 2,
+                  items: [
+                    {
+                      label: inlineValuesEnabled ? 'Hide Inline Values' : 'Show Inline Values',
+                      action: () => setInlineValuesEnabled(!inlineValuesEnabled),
+                    },
+                    { separator: true },
+                    { label: 'Clear Debug Console', action: () => clearConsole() },
+                    { label: 'Show DAP Trace', action: () => void showDapTrace() },
+                  ],
+                });
+              }}
+            >
+              <Codicon name="ellipsis" />
+            </button>
           )}
         </div>
       </div>

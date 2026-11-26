@@ -1,10 +1,16 @@
-import type { Capabilities, Thread, StackFrame, Scope, Variable, DisassembledInstruction } from '../dap/protocol.ts';
+// AGENT SAFETY: 个人自用软件
 import type {
-  FileEntry,
-  NormalizedLaunchConfig,
-  StartupConsole,
-} from '../../shared/types.ts';
+  Capabilities,
+  DisassembledInstruction,
+  Scope,
+  StackFrame,
+  Thread,
+  Variable,
+} from '../dap/protocol.ts';
+import type { DebugTarget, FileEntry, TraceEntry, WorkspaceInfo } from '../../shared/types.ts';
 import type { WatchpointAccess } from '../../shared/watchpoints.ts';
+import type { DebugController } from './controller.ts';
+import type { SavedTargetDraft } from './helpers.ts';
 
 export type SessionStatus =
   | 'inactive'
@@ -15,13 +21,13 @@ export type SessionStatus =
   | 'error';
 
 export type StopKind =
-  | 'breakpoint'
-  | 'step'
-  | 'exception'
-  | 'pause'
   | 'entry'
-  | 'signal'
+  | 'breakpoint'
   | 'data breakpoint'
+  | 'step'
+  | 'pause'
+  | 'exception'
+  | 'signal'
   | 'other';
 
 export interface SourceBreakpoint {
@@ -70,9 +76,8 @@ export interface DataBreakpoint {
   access: WatchpointAccess;
   enabled: boolean;
   verified: boolean;
-  /** gdb's watchpoint number, used for `delete` and stop-event mapping. */
-  adapterId?: number;
   message?: string;
+  adapterId?: number;
   sourcePath?: string;
   line?: number;
 }
@@ -96,11 +101,10 @@ export interface StackFrameInfo {
   name: string;
   line: number;
   column: number;
-  /** Adapter path after sourceFileMap remapping. */
   sourcePath?: string;
   sourceName?: string;
   instructionPointerReference?: string;
-  moduleId?: string | number;
+  moduleId?: number | string;
 }
 
 export interface ScopeInfo {
@@ -122,7 +126,6 @@ export interface VariableNode {
   indexedVariables?: number;
   memoryReference?: string;
   parentRef: number;
-  /** Expression that identifies this value, used by "Add to Watch". */
   expression: string;
 }
 
@@ -139,12 +142,13 @@ export interface WatchItem {
   expression: string;
   value?: string;
   type?: string;
-  error?: string;
   variablesReference?: number;
+  error?: string;
   evaluating: boolean;
 }
 
 export interface InlineValue {
+  path: string;
   name: string;
   value: string;
   type?: string;
@@ -169,7 +173,7 @@ export interface NotificationAction {
 
 export interface Notification {
   id: string;
-  severity: 'error' | 'warning' | 'info';
+  severity: 'info' | 'warning' | 'error';
   message: string;
   detail?: string;
   actions?: NotificationAction[];
@@ -200,11 +204,18 @@ export interface QuickPickItem {
 export interface QuickInputState {
   title: string;
   prompt?: string;
-  value: string;
   placeholder?: string;
+  value: string;
   items?: QuickPickItem[];
-  onSubmit: (value: string) => void | Promise<void>;
-  validate?: (value: string) => string | undefined;
+  validate?: (value: string) => string | null;
+  onSubmit: (value: string) => void;
+}
+
+export interface FileBrowserState {
+  mode: 'file' | 'directory';
+  title: string;
+  initialPath?: string;
+  onSelect: (path: string) => void;
 }
 
 export interface InstructionInfo {
@@ -225,7 +236,6 @@ export interface DisassemblyState {
   hasMore: boolean;
   loading: boolean;
   error?: string;
-  title?: string;
   follow: boolean;
 }
 
@@ -237,39 +247,27 @@ export interface MemoryState {
   label?: string;
 }
 
-export type EditorTabKind = 'source' | 'disassembly' | 'memory' | 'launch' | 'welcome';
+export type EditorTabKind = 'source' | 'disassembly' | 'memory' | 'welcome';
 
 export interface EditorTab {
   id: string;
   kind: EditorTabKind;
   title: string;
-  /** Absolute path for source and launch tabs. */
   path?: string;
   pinned: boolean;
   dirty: boolean;
-  launchContent?: string;
-  launchSavedContent?: string;
   disassembly?: DisassemblyState;
   memory?: MemoryState;
 }
 
 export interface TerminalState {
-  /** A pty was allocated for the current (or last) session. */
   available: boolean;
   slavePath: string | null;
-  /** base64-encoded output chunks, written to xterm in order. */
   chunks: string[];
-  /** Increments when the chunk buffer is truncated; xterm resets on change. */
   epoch: number;
   exited: boolean;
   error: string | null;
-  /** Console mode of the active configuration. */
-  console: StartupConsole | null;
-}
-
-export interface ConfigSelection {
-  config: NormalizedLaunchConfig;
-  pid?: number;
+  enabled: boolean;
 }
 
 export interface RevealRequest {
@@ -279,22 +277,24 @@ export interface RevealRequest {
   token: number;
 }
 
+export type PanelTab = 'output' | 'debugConsole' | 'terminal';
+
 export interface DebugState {
   bootstrapped: boolean;
-  workspace: { root: string; name: string } | null;
+  workspace: WorkspaceInfo | null;
   environment: { gdbPath: string; version: string | null; available: boolean } | null;
 
-  // Session
+  // session
   status: SessionStatus;
-  activeConfig: NormalizedLaunchConfig | null;
-  attachPid: number | null;
+  activeTarget: DebugTarget | null;
+  targetDraft: SavedTargetDraft;
   capabilities: Capabilities | null;
   sessionError: string | null;
   exitCode: number | null;
   processId: number | null;
   statusMessage: string | null;
 
-  // Execution state
+  // execution state
   stopKind: StopKind | null;
   stopReason: string | null;
   stopDescription: string | null;
@@ -309,7 +309,7 @@ export interface DebugState {
   watches: WatchItem[];
   inlineValues: InlineValue[];
 
-  // Breakpoints
+  // breakpoints
   breakpoints: Record<string, SourceBreakpoint[]>;
   functionBreakpoints: FunctionBreakpoint[];
   instructionBreakpoints: InstructionBreakpoint[];
@@ -317,18 +317,18 @@ export interface DebugState {
   exceptionFilters: ExceptionFilterState[];
   hitDataBreakpointId: string | null;
 
-  // Output
+  // console, output, notifications, terminal
   consoleLines: ConsoleLine[];
   outputLines: ConsoleLine[];
   notifications: Notification[];
   terminal: TerminalState;
 
-  // UI
+  // workbench layout
   sidebarView: 'explorer' | 'debug';
   sidebarVisible: boolean;
   sidebarWidth: number;
   panelVisible: boolean;
-  panelTab: 'problems' | 'output' | 'debugConsole' | 'terminal';
+  panelTab: PanelTab;
   panelHeight: number;
   editorTabs: EditorTab[];
   activeTabId: string | null;
@@ -337,122 +337,60 @@ export interface DebugState {
   revealLine: RevealRequest | null;
   inlineValuesEnabled: boolean;
   quickInput: QuickInputState | null;
+  fileBrowser: FileBrowserState | null;
   contextMenu: ContextMenuState | null;
-  launchFile: {
-    exists: boolean;
-    path: string;
-    relativePath: string;
-    configs: NormalizedLaunchConfig[];
-    errors: string[];
-  } | null;
-  selectedConfigName: string | null;
 
-  // Explorer
+  // explorer (workspace folder + DWARF fallback)
   explorerEntries: Record<string, FileEntry[]>;
   explorerExpanded: Record<string, boolean>;
   explorerLoading: Record<string, boolean>;
+  dwarfSources: string[];
+  dwarfShowSystem: boolean;
 
+  // editor text buffers
   sourceContents: Record<string, string>;
   dirtyFiles: Record<string, boolean>;
-  dapTrace: string[];
+  dapTrace: TraceEntry[];
 }
 
-export type { Capabilities, Thread, StackFrame, Scope, Variable, DisassembledInstruction };
-
-export type DebugStore = DebugState & DebugActions;
-
-export interface DebugActions {
+export interface StoreActions {
   bootstrap(): Promise<void>;
   notify(notification: Omit<Notification, 'id'>): void;
   dismissNotification(id: string): void;
   setContextMenu(menu: ContextMenuState | null): void;
   setQuickInput(input: QuickInputState | null): void;
+  openFileBrowser(options: FileBrowserState): void;
+  closeFileBrowser(): void;
+
   setSidebarView(view: 'explorer' | 'debug'): void;
   toggleSidebar(): void;
-  togglePanel(tab?: 'problems' | 'output' | 'debugConsole' | 'terminal'): void;
-  setPanelTab(tab: 'problems' | 'output' | 'debugConsole' | 'terminal'): void;
+  togglePanel(tab?: PanelTab): void;
+  setPanelTab(tab: PanelTab): void;
   setSidebarWidth(width: number): void;
   setPanelHeight(height: number): void;
   setEditorCursor(line: number, column: number): void;
   setInlineValuesEnabled(enabled: boolean): void;
-  refreshLaunchConfigs(focusedFile?: string | null): Promise<void>;
-  selectConfig(name: string): void;
+
+  updateTargetDraft(patch: Partial<SavedTargetDraft>): void;
+  setWorkspaceRoot(root: string | null): Promise<void>;
+  setDwarfShowSystem(show: boolean): void;
+
   loadDirectory(path: string): Promise<void>;
   toggleDirectory(path: string): Promise<void>;
   refreshExplorer(): Promise<void>;
   collapseExplorer(): void;
+
   openSource(path: string, line?: number, options?: { pinned?: boolean }): Promise<void>;
-  openLaunchJson(): Promise<void>;
-  openDisassemblyView(options?: { address?: string }): Promise<void>;
-  openMemoryView(options?: { address?: string; label?: string }): Promise<void>;
   activateTab(id: string): void;
   closeTab(id: string): void;
   closeOtherTabs(id: string): void;
   closeAllTabs(): void;
   setTabDirty(id: string, dirty: boolean): void;
   saveTab(id: string): Promise<void>;
-  updateLaunchContent(tabId: string, content: string): void;
-  updateSourceContent(path: string, content: string, dirty: boolean): void;
   saveActiveTab(): Promise<void>;
-  reloadMemory(tabId: string, address?: string): Promise<void>;
-  setMemoryAddress(tabId: string, expression: string): Promise<void>;
-  reloadDisassembly(tabId: string): Promise<void>;
-  loadMoreDisassembly(tabId: string): Promise<void>;
-  setDisassemblyFollow(tabId: string, follow: boolean): void;
-  startDebugging(configName?: string, options?: { pid?: number }): Promise<void>;
-  stopDebugging(): Promise<void>;
-  restartDebugging(): Promise<void>;
-  continueExecution(): void;
-  pauseExecution(): void;
-  stepOver(granularity?: 'statement' | 'instruction'): void;
-  stepInto(granularity?: 'statement' | 'instruction'): void;
-  stepOut(): void;
-  runToCursor(path: string, line: number): Promise<void>;
-  selectFrame(frameId: number): Promise<void>;
-  selectThread(threadId: number): Promise<void>;
-  loadMoreFrames(): Promise<void>;
-  toggleBreakpoint(path: string, line: number): Promise<void>;
-  addConditionalBreakpoint(path: string, line: number): Promise<void>;
-  addLogpoint(path: string, line: number): Promise<void>;
-  editBreakpointCondition(id: string): Promise<void>;
-  editBreakpointHitCount(id: string): Promise<void>;
-  editBreakpointLogMessage(id: string): Promise<void>;
-  removeBreakpoint(id: string): Promise<void>;
-  setBreakpointEnabled(id: string, enabled: boolean): Promise<void>;
-  setAllBreakpointsEnabled(enabled: boolean): Promise<void>;
-  removeAllBreakpoints(): Promise<void>;
-  addFunctionBreakpoint(): Promise<void>;
-  editFunctionBreakpointCondition(id: string): Promise<void>;
-  editFunctionBreakpointHitCount(id: string): Promise<void>;
-  removeFunctionBreakpoint(id: string): Promise<void>;
-  setFunctionBreakpointEnabled(id: string, enabled: boolean): Promise<void>;
-  addInstructionBreakpoint(address: string): Promise<void>;
-  toggleInstructionBreakpoint(address: string): Promise<void>;
-  removeInstructionBreakpoint(id: string): Promise<void>;
-  removeAllInstructionBreakpoints(): Promise<void>;
-  addDataBreakpoint(expression: string, access: WatchpointAccess): Promise<void>;
-  promptAddDataBreakpoint(expression?: string): Promise<void>;
-  removeDataBreakpoint(id: string): Promise<void>;
-  setDataBreakpointEnabled(id: string, enabled: boolean): Promise<void>;
-  removeAllDataBreakpoints(): Promise<void>;
-  setExceptionFilter(filter: string, enabled: boolean): Promise<void>;
-  editExceptionCondition(filter: string): Promise<void>;
-  refreshScopes(): Promise<void>;
-  toggleVariableExpanded(ref: number): Promise<void>;
-  loadMoreVariables(ref: number): Promise<void>;
-  setVariableValue(node: VariableNode, value: string): Promise<void>;
-  addWatchForVariable(node: VariableNode): void;
-  addWatch(expression?: string): Promise<void>;
-  removeWatch(id: string): void;
-  editWatch(id: string): Promise<void>;
-  executeConsoleCommand(text: string): Promise<void>;
-  clearConsole(): void;
-  clearOutput(): void;
-  sendTerminalInput(data: Uint8Array): void;
-  resizeTerminal(cols: number, rows: number): void;
-  clearTerminal(): void;
-  evaluateForHover(expression: string, frameId: number): Promise<{ value: string; type?: string } | null>;
-  refreshInlineValues(): Promise<void>;
-  openProcessPicker(configName?: string): Promise<void>;
-  showDapTrace(): Promise<void>;
+  updateSourceContent(path: string, content: string, dirty: boolean): void;
 }
+
+export type DebugStore = DebugState & StoreActions & DebugController;
+
+export type { Capabilities, Thread, StackFrame, Scope, Variable, DisassembledInstruction };

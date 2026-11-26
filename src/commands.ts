@@ -1,5 +1,4 @@
-import { applyEdits, modify, parse } from 'jsonc-parser';
-
+// AGENT SAFETY: 个人自用软件
 import { api } from './api.ts';
 import { basename, dirname } from './debug/format.ts';
 import { nextId } from './debug/runtime.ts';
@@ -24,59 +23,74 @@ function activeSourceLocation(): { path: string; line: number } | null {
   return { path: tab.path, line: state.editorCursor.line };
 }
 
-const TEMPLATE_CONFIGURATION = {
-  name: 'Debug (gdb)',
-  type: 'cppdbg',
-  request: 'launch',
-  program: '${workspaceFolder}/a.out',
-  args: [],
-  cwd: '${workspaceFolder}',
-  stopAtEntry: false,
-  MIMode: 'gdb',
-};
-
-function addConfigurationToContent(content: string): string {
-  if (!content.trim()) {
-    return JSON.stringify({ version: '0.2.0', configurations: [TEMPLATE_CONFIGURATION] }, null, 2);
+async function openFilePicker(): Promise<void> {
+  const state = useDebugStore.getState();
+  const root = state.workspace?.root ?? null;
+  if (root) {
+    try {
+      const { files } = await api.files();
+      state.setQuickInput({
+        title: 'Go to File',
+        placeholder: 'Search by file name',
+        value: '',
+        items: files.map((file) => ({
+          label: basename(file),
+          description: dirname(file),
+          icon: 'file',
+          action: () => {
+            state.setQuickInput(null);
+            void state.openSource(`${root}/${file}`, undefined, { pinned: true });
+          },
+        })),
+        onSubmit: () => undefined,
+      });
+    } catch (error) {
+      state.notify({
+        severity: 'error',
+        message: 'Could not list workspace files',
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return;
   }
-  const parsed = parse(content, [], { allowTrailingComma: true });
-  const configurations =
-    parsed && typeof parsed === 'object' && Array.isArray((parsed as { configurations?: unknown }).configurations)
-      ? ((parsed as { configurations: unknown[] }).configurations)
-      : [];
-  const edits = modify(content, ['configurations', configurations.length], TEMPLATE_CONFIGURATION, {
-    formattingOptions: { insertSpaces: true, tabSize: 2 },
+
+  const dwarfFiles = state.dwarfSources;
+  if (dwarfFiles.length === 0) {
+    state.notify({
+      severity: 'info',
+      message: 'No files to search yet',
+      detail: 'Open a project folder or start a debug session with DWARF symbols.',
+    });
+    return;
+  }
+  state.setQuickInput({
+    title: 'Go to DWARF Source',
+    placeholder: 'Search loaded source files',
+    value: '',
+    items: dwarfFiles.map((file) => ({
+      label: basename(file),
+      description: dirname(file),
+      icon: 'file',
+      action: () => {
+        state.setQuickInput(null);
+        void state.openSource(file, undefined, { pinned: true });
+      },
+    })),
+    onSubmit: () => undefined,
   });
-  return applyEdits(content, edits);
 }
 
-async function openNewFilePicker(): Promise<void> {
+function promptOpenFolder(): void {
   const state = useDebugStore.getState();
-  try {
-    const { files } = await api.files();
-    state.setQuickInput({
-      title: 'Go to File',
-      placeholder: 'Search by file name',
-      value: '',
-      items: files.map((file) => ({
-        label: basename(file),
-        description: dirname(file),
-        icon: 'file',
-        action: () => {
-          state.setQuickInput(null);
-          const root = state.workspace?.root ?? '';
-          void state.openSource(`${root}/${file}`, undefined, { pinned: true });
-        },
-      })),
-      onSubmit: () => undefined,
-    });
-  } catch (error) {
-    state.notify({
-      severity: 'error',
-      message: 'Could not list workspace files',
-      detail: error instanceof Error ? error.message : String(error),
-    });
-  }
+  state.openFileBrowser({
+    mode: 'directory',
+    title: 'Open Project Folder',
+    initialPath: state.workspace?.root ?? undefined,
+    onSelect: (chosen) => {
+      state.setSidebarView('explorer');
+      void state.setWorkspaceRoot(chosen);
+    },
+  });
 }
 
 async function saveAllTabs(): Promise<void> {
@@ -137,14 +151,8 @@ export function getCommands(): AppCommand[] {
         }
       },
     },
-    { id: 'run.stop', label: 'Stop Debugging', category: 'Run', keybinding: 'Shift+F5', run: () => void store().stopDebugging() },
-    {
-      id: 'run.restart',
-      label: 'Restart Debugging',
-      category: 'Run',
-      keybinding: 'Ctrl+Shift+F5',
-      run: () => void store().restartDebugging(),
-    },
+    { id: 'run.stop', label: 'Stop / Disconnect Debugging', category: 'Run', keybinding: 'Shift+F5', run: () => void store().stopDebugging() },
+    { id: 'run.restart', label: 'Restart Debugging', category: 'Run', keybinding: 'Ctrl+Shift+F5', run: () => void store().restartDebugging() },
     { id: 'run.pause', label: 'Pause', category: 'Run', keybinding: 'F6', run: () => store().pauseExecution() },
     { id: 'run.stepOver', label: 'Step Over', category: 'Run', keybinding: 'F10', run: () => store().stepOver() },
     { id: 'run.stepInto', label: 'Step Into', category: 'Run', keybinding: 'F11', run: () => store().stepInto() },
@@ -155,29 +163,7 @@ export function getCommands(): AppCommand[] {
       category: 'Run',
       keybinding: 'Ctrl+F10',
       run: () =>
-        withActiveSource(
-          (location) => void store().runToCursor(location.path, location.line),
-          'Run to Cursor',
-        ),
-    },
-    {
-      id: 'run.attach',
-      label: 'Attach to Process',
-      category: 'Run',
-      run: () => {
-        const state = store();
-        const attachConfig = state.launchFile?.configs.find((config) => config.request === 'attach');
-        if (!attachConfig) {
-          state.notify({
-            severity: 'warning',
-            message: 'No attach configuration found',
-            detail: 'Add a configuration with "request": "attach" to .vscode/launch.json.',
-          });
-          return;
-        }
-        state.selectConfig(attachConfig.name);
-        void state.openProcessPicker(attachConfig.name);
-      },
+        withActiveSource((loc) => void store().runToCursor(loc.path, loc.line), 'Run to Cursor'),
     },
     {
       id: 'debug.toggleBreakpoint',
@@ -185,10 +171,7 @@ export function getCommands(): AppCommand[] {
       category: 'Debug',
       keybinding: 'F9',
       run: () =>
-        withActiveSource(
-          (location) => void store().toggleBreakpoint(location.path, location.line),
-          'Toggle Breakpoint',
-        ),
+        withActiveSource((loc) => void store().toggleBreakpoint(loc.path, loc.line), 'Toggle Breakpoint'),
     },
     {
       id: 'debug.addConditionalBreakpoint',
@@ -196,7 +179,7 @@ export function getCommands(): AppCommand[] {
       category: 'Debug',
       run: () =>
         withActiveSource(
-          (location) => void store().addConditionalBreakpoint(location.path, location.line),
+          (loc) => void store().addConditionalBreakpoint(loc.path, loc.line),
           'Add Conditional Breakpoint',
         ),
     },
@@ -205,59 +188,16 @@ export function getCommands(): AppCommand[] {
       label: 'Add Logpoint',
       category: 'Debug',
       run: () =>
-        withActiveSource(
-          (location) => void store().addLogpoint(location.path, location.line),
-          'Add Logpoint',
-        ),
+        withActiveSource((loc) => void store().addLogpoint(loc.path, loc.line), 'Add Logpoint'),
     },
-    {
-      id: 'debug.addFunctionBreakpoint',
-      label: 'Add Function Breakpoint',
-      category: 'Debug',
-      run: () => void store().addFunctionBreakpoint(),
-    },
-    {
-      id: 'debug.addDataBreakpoint',
-      label: 'Add Data Breakpoint',
-      category: 'Debug',
-      run: () => void store().promptAddDataBreakpoint(),
-    },
-    {
-      id: 'debug.removeAllDataBreakpoints',
-      label: 'Remove All Data Breakpoints',
-      category: 'Debug',
-      run: () => void store().removeAllDataBreakpoints(),
-    },
-    {
-      id: 'debug.removeAllBreakpoints',
-      label: 'Remove All Breakpoints',
-      category: 'Debug',
-      run: () => void store().removeAllBreakpoints(),
-    },
-    {
-      id: 'debug.enableAllBreakpoints',
-      label: 'Enable All Breakpoints',
-      category: 'Debug',
-      run: () => void store().setAllBreakpointsEnabled(true),
-    },
-    {
-      id: 'debug.disableAllBreakpoints',
-      label: 'Disable All Breakpoints',
-      category: 'Debug',
-      run: () => void store().setAllBreakpointsEnabled(false),
-    },
-    {
-      id: 'debug.openDisassembly',
-      label: 'Open Disassembly View',
-      category: 'Debug',
-      run: () => void store().openDisassemblyView(),
-    },
-    {
-      id: 'debug.viewMemory',
-      label: 'View Memory',
-      category: 'Debug',
-      run: () => void store().openMemoryView(),
-    },
+    { id: 'debug.addFunctionBreakpoint', label: 'Add Function Breakpoint', category: 'Debug', run: () => void store().addFunctionBreakpoint() },
+    { id: 'debug.addDataBreakpoint', label: 'Add Data Breakpoint', category: 'Debug', run: () => void store().promptAddDataBreakpoint() },
+    { id: 'debug.removeAllDataBreakpoints', label: 'Remove All Data Breakpoints', category: 'Debug', run: () => void store().removeAllDataBreakpoints() },
+    { id: 'debug.removeAllBreakpoints', label: 'Remove All Breakpoints', category: 'Debug', run: () => void store().removeAllBreakpoints() },
+    { id: 'debug.enableAllBreakpoints', label: 'Enable All Breakpoints', category: 'Debug', run: () => void store().setAllBreakpointsEnabled(true) },
+    { id: 'debug.disableAllBreakpoints', label: 'Disable All Breakpoints', category: 'Debug', run: () => void store().setAllBreakpointsEnabled(false) },
+    { id: 'debug.openDisassembly', label: 'Open Disassembly View', category: 'Debug', run: () => void store().openDisassemblyView() },
+    { id: 'debug.viewMemory', label: 'View Memory', category: 'Debug', run: () => void store().openMemoryView() },
     {
       id: 'debug.clearConsole',
       label: 'Clear Debug Console',
@@ -267,42 +207,14 @@ export function getCommands(): AppCommand[] {
         store().setPanelTab('debugConsole');
       },
     },
-    {
-      id: 'debug.showTrace',
-      label: 'Show DAP Trace',
-      category: 'Debug',
-      run: () => void store().showDapTrace(),
-    },
+    { id: 'debug.showTrace', label: 'Show DAP Trace', category: 'Debug', run: () => void store().showDapTrace() },
     {
       id: 'debug.toggleInlineValues',
       label: 'Toggle Inline Values',
       category: 'Debug',
       run: () => store().setInlineValuesEnabled(!store().inlineValuesEnabled),
     },
-    {
-      id: 'debug.addConfiguration',
-      label: 'Add Configuration to launch.json',
-      category: 'Debug',
-      run: () => {
-        void (async () => {
-          const state = store();
-          await state.openLaunchJson();
-          const tab = useDebugStore.getState().editorTabs.find((entry) => entry.kind === 'launch');
-          if (!tab) {
-            return;
-          }
-          const updated = addConfigurationToContent(tab.launchContent ?? '');
-          useDebugStore.getState().updateLaunchContent(tab.id, updated);
-          await useDebugStore.getState().saveTab(tab.id);
-        })();
-      },
-    },
-    {
-      id: 'file.openLaunchJson',
-      label: 'Open launch.json',
-      category: 'File',
-      run: () => void store().openLaunchJson(),
-    },
+    { id: 'file.openFolder', label: 'Open Project Folder…', category: 'File', run: () => promptOpenFolder() },
     { id: 'file.save', label: 'Save', category: 'File', keybinding: 'Ctrl+S', run: () => void store().saveActiveTab() },
     { id: 'file.saveAll', label: 'Save All', category: 'File', run: () => void saveAllTabs() },
     {
@@ -312,75 +224,20 @@ export function getCommands(): AppCommand[] {
       keybinding: 'Ctrl+W',
       run: () => {
         const state = store();
-        if (state.activeTabId) {
-          state.closeTab(state.activeTabId);
-        }
+        if (state.activeTabId) state.closeTab(state.activeTabId);
       },
     },
-    {
-      id: 'file.closeAllEditors',
-      label: 'Close All Editors',
-      category: 'File',
-      run: () => store().closeAllTabs(),
-    },
-    {
-      id: 'view.explorer',
-      label: 'Explorer',
-      category: 'View',
-      keybinding: 'Ctrl+Shift+E',
-      run: () => store().setSidebarView('explorer'),
-    },
-    {
-      id: 'view.debug',
-      label: 'Run and Debug',
-      category: 'View',
-      keybinding: 'Ctrl+Shift+D',
-      run: () => store().setSidebarView('debug'),
-    },
-    {
-      id: 'view.debugConsole',
-      label: 'Debug Console',
-      category: 'View',
-      keybinding: 'Ctrl+Shift+Y',
-      run: () => store().setPanelTab('debugConsole'),
-    },
+    { id: 'file.closeAllEditors', label: 'Close All Editors', category: 'File', run: () => store().closeAllTabs() },
+    { id: 'view.explorer', label: 'Explorer', category: 'View', keybinding: 'Ctrl+Shift+E', run: () => store().setSidebarView('explorer') },
+    { id: 'view.debug', label: 'Run and Debug', category: 'View', keybinding: 'Ctrl+Shift+D', run: () => store().setSidebarView('debug') },
+    { id: 'view.debugConsole', label: 'Debug Console', category: 'View', keybinding: 'Ctrl+Shift+Y', run: () => store().setPanelTab('debugConsole') },
     { id: 'view.output', label: 'Output', category: 'View', run: () => store().setPanelTab('output') },
-    { id: 'view.problems', label: 'Problems', category: 'View', run: () => store().setPanelTab('problems') },
-    {
-      id: 'view.terminal',
-      label: 'Terminal',
-      category: 'View',
-      run: () => store().setPanelTab('terminal'),
-    },
-    {
-      id: 'view.togglePanel',
-      label: 'Toggle Panel',
-      category: 'View',
-      keybinding: 'Ctrl+`',
-      run: () => store().togglePanel(),
-    },
-    {
-      id: 'view.toggleSidebar',
-      label: 'Toggle Primary Side Bar',
-      category: 'View',
-      keybinding: 'Ctrl+B',
-      run: () => store().toggleSidebar(),
-    },
-    {
-      id: 'view.commandPalette',
-      label: 'Command Palette',
-      category: 'View',
-      keybinding: 'Ctrl+Shift+P',
-      run: () => openCommandPalette(),
-    },
+    { id: 'view.terminal', label: 'Terminal', category: 'View', run: () => store().setPanelTab('terminal') },
+    { id: 'view.togglePanel', label: 'Toggle Panel', category: 'View', keybinding: 'Ctrl+`', run: () => store().togglePanel() },
+    { id: 'view.toggleSidebar', label: 'Toggle Primary Side Bar', category: 'View', keybinding: 'Ctrl+B', run: () => store().toggleSidebar() },
+    { id: 'view.commandPalette', label: 'Command Palette', category: 'View', keybinding: 'Ctrl+Shift+P', run: () => openCommandPalette() },
     { id: 'view.welcome', label: 'Welcome', category: 'View', run: () => openWelcomeTab() },
-    {
-      id: 'go.file',
-      label: 'Go to File…',
-      category: 'Go',
-      keybinding: 'Ctrl+P',
-      run: () => void openNewFilePicker(),
-    },
+    { id: 'go.file', label: 'Go to File…', category: 'Go', keybinding: 'Ctrl+P', run: () => void openFilePicker() },
     {
       id: 'help.about',
       label: 'About gdb-client',
@@ -404,7 +261,11 @@ export function getCommands(): AppCommand[] {
       run: () => {
         const shortcuts = getCommands()
           .filter((command) => command.keybinding)
-          .map((command) => ({ label: command.keybinding as string, description: command.label, action: () => store().setQuickInput(null) }));
+          .map((command) => ({
+            label: command.keybinding as string,
+            description: command.label,
+            action: () => store().setQuickInput(null),
+          }));
         store().setQuickInput({
           title: 'Keyboard Shortcuts',
           placeholder: 'Debugger shortcuts',

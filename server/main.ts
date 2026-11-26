@@ -1,21 +1,22 @@
+// AGENT SAFETY: 个人自用软件
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { WebSocketServer } from 'ws';
 
 import { DapBridge } from './dap/bridge.ts';
-import type { FileContent, LaunchFileResult } from '../shared/types.ts';
-import { readLaunchFile, writeLaunchFile } from './launchConfig.ts';
-import { listProcesses } from './processes.ts';
+import type { FileContent } from '../shared/types.ts';
 import { Workspace } from './workspace.ts';
 
 const execFileAsync = promisify(execFile);
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -37,7 +38,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export interface ServerOptions {
-  workspaceRoot?: string;
+  workspaceRoot?: string | null;
   port?: number;
   host?: string;
   distDir?: string;
@@ -78,9 +79,14 @@ function probeGdb(): Promise<GdbEnvironment> {
 }
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
-  const workspaceRoot = path.resolve(options.workspaceRoot ?? process.cwd());
-  const distDir = path.resolve(options.distDir ?? path.join(workspaceRoot, 'dist'));
-  const workspace = new Workspace(workspaceRoot);
+  const initialRoot =
+    options.workspaceRoot === undefined
+      ? null
+      : options.workspaceRoot
+        ? path.resolve(options.workspaceRoot)
+        : null;
+  const distDir = path.resolve(options.distDir ?? path.join(REPO_ROOT, 'dist'));
+  const workspace = new Workspace(initialRoot);
   const bridges = new Set<DapBridge>();
 
   const httpServer = createServer((request, response) => {
@@ -102,9 +108,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Frame-Options', 'DENY');
 
-    // This process can read files and spawn gdb. Only the local machine may
-    // drive it; browsers always attach an Origin header for cross-origin
-    // requests, so reject anything that is not loopback.
     if (!isLoopbackOrigin(request.headers.origin)) {
       sendJson(response, 403, { error: 'cross-origin requests are not allowed' });
       return;
@@ -135,8 +138,18 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
 
       if (pathname === '/api/workspace' && method === 'GET') {
         sendJson(response, 200, {
-          root: workspaceRoot,
-          name: path.basename(workspaceRoot),
+          root: workspace.root,
+          name: workspace.root ? path.basename(workspace.root) : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/workspace' && method === 'PUT') {
+        const body = await readJsonBody<{ root?: string | null }>(request);
+        const root = await workspace.setRoot(body.root ?? null);
+        sendJson(response, 200, {
+          root,
+          name: root ? path.basename(root) : null,
         });
         return;
       }
@@ -185,35 +198,57 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         return;
       }
 
-      if (pathname === '/api/launch' && method === 'GET') {
-        const focusedFile = url.searchParams.get('file') ?? undefined;
-        sendJson(response, 200, await readLaunchFile(workspaceRoot, focusedFile));
-        return;
-      }
-
-      if (pathname === '/api/launch' && method === 'PUT') {
-        const body = await readJsonBody<{ content?: string; file?: string }>(request);
-        if (typeof body.content !== 'string') {
-          throw new Error('body field "content" is required');
+      if (pathname === '/api/fs' && method === 'GET') {
+        const requested = url.searchParams.get('dir')?.trim() ?? '';
+        const showHidden = url.searchParams.get('showHidden') === '1';
+        const home = os.homedir();
+        const rawDir = requested
+          ? requested.startsWith('~')
+            ? path.join(home, requested.slice(1))
+            : requested
+          : (workspace.root ?? home);
+        let dir = path.resolve(rawDir);
+        const info = await stat(dir).catch(() => null);
+        if (info?.isFile()) {
+          dir = path.dirname(dir);
+        } else if (!info?.isDirectory()) {
+          throw new Error(`not a directory: ${dir}`);
         }
-        const result: LaunchFileResult = await writeLaunchFile(
-          workspaceRoot,
-          body.content,
-          body.file,
-        );
-        sendJson(response, 200, { saved: true, ...result });
-        return;
-      }
-
-      if (pathname === '/api/processes' && method === 'GET') {
-        sendJson(response, 200, { processes: await listProcesses() });
+        const dirents = await readdir(dir, { withFileTypes: true });
+        const entries: Array<{ name: string; path: string; type: 'file' | 'directory' }> = [];
+        for (const entry of dirents) {
+          if (!showHidden && entry.name.startsWith('.')) {
+            continue;
+          }
+          const full = path.join(dir, entry.name);
+          const entryInfo = await stat(full).catch(() => null);
+          if (!entryInfo) {
+            continue;
+          }
+          entries.push({
+            name: entry.name,
+            path: full,
+            type: entryInfo.isDirectory() ? 'directory' : 'file',
+          });
+        }
+        entries.sort((a, b) => {
+          if (a.type !== b.type) {
+            return a.type === 'directory' ? -1 : 1;
+          }
+          return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+        });
+        const parent = path.dirname(dir);
+        sendJson(response, 200, {
+          dir,
+          parent: parent === dir ? null : parent,
+          home,
+          entries,
+        });
         return;
       }
 
       sendJson(response, 404, { error: `unknown API endpoint: ${method} ${pathname}` });
     } catch (error) {
-      // Every API failure here is either bad input or a missing file. Report
-      // the message to the client and keep the server log for diagnosis.
       console.error(`[api] ${method} ${pathname} failed:`, error);
       const message = error instanceof Error ? error.message : String(error);
       sendJson(response, 400, { error: message });
@@ -255,7 +290,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     verifyClient: (info: { origin?: string }) => isLoopbackOrigin(info.origin),
   });
   wsServer.on('connection', (socket) => {
-    const bridge = new DapBridge(socket, workspaceRoot);
+    const bridge = new DapBridge(socket, () => workspace.root);
     bridges.add(bridge);
     socket.on('close', () => bridges.delete(bridge));
   });
@@ -290,7 +325,6 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
 
 function isLoopbackOrigin(origin: string | undefined): boolean {
   if (!origin) {
-    // Non-browser clients (tests, curl) do not send Origin.
     return true;
   }
   try {
@@ -333,13 +367,13 @@ async function main(): Promise<void> {
   const running = await startServer({
     workspaceRoot: process.env.GDB_CLIENT_WORKSPACE
       ? path.resolve(process.env.GDB_CLIENT_WORKSPACE)
-      : process.cwd(),
+      : null,
     port: process.env.PORT ? Number.parseInt(process.env.PORT, 10) : 3000,
     host: process.env.HOST ?? '127.0.0.1',
   });
   const environment = await probeGdb();
   console.log(`gdb-client server listening on ${running.url}`);
-  console.log(`  workspace: ${running.workspace.root}`);
+  console.log(`  workspace: ${running.workspace.root ?? '(none — using DWARF sources)'}`);
   console.log(
     `  gdb: ${environment.available ? environment.version : `unavailable (${environment.error})`}`,
   );

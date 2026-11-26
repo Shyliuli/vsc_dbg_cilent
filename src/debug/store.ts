@@ -1,34 +1,19 @@
+// AGENT SAFETY: 个人自用软件
 import { create } from 'zustand';
 
 import { api } from '../api.ts';
-import { basename } from './format.ts';
 import { createDebugController } from './controller.ts';
+import { basename } from './format.ts';
+import { loadSavedDraft, saveDraft } from './helpers.ts';
 import { nextId, setCachedFileText } from './runtime.ts';
 import type {
   ContextMenuState,
+  DebugState,
   DebugStore,
   EditorTab,
   QuickInputState,
   RevealRequest,
 } from './types.ts';
-
-const DEFAULT_LAUNCH_JSON = `{
-  // Use this file to configure the debugger.
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Debug",
-      "type": "cppdbg",
-      "request": "launch",
-      "program": "\${workspaceFolder}/a.out",
-      "args": [],
-      "cwd": "\${workspaceFolder}",
-      "stopAtEntry": false,
-      "MIMode": "gdb"
-    }
-  ]
-}
-`;
 
 function welcomeTab(): EditorTab {
   return {
@@ -40,16 +25,15 @@ function welcomeTab(): EditorTab {
   };
 }
 
-function createInitialState() {
+function createInitialState(): DebugState {
   return {
     bootstrapped: false,
     workspace: null,
     environment: null,
 
-    // session
-    status: 'inactive' as const,
-    activeConfig: null,
-    attachPid: null,
+    status: 'inactive',
+    activeTarget: null,
+    targetDraft: loadSavedDraft(),
     capabilities: null,
     sessionError: null,
     exitCode: null,
@@ -87,29 +71,30 @@ function createInitialState() {
       epoch: 0,
       exited: false,
       error: null,
-      console: null,
+      enabled: false,
     },
 
-    sidebarView: 'debug' as const,
+    sidebarView: 'debug',
     sidebarVisible: true,
     sidebarWidth: 300,
     panelVisible: true,
-    panelTab: 'debugConsole' as const,
+    panelTab: 'debugConsole',
     panelHeight: 220,
-    editorTabs: [] as EditorTab[],
+    editorTabs: [],
     activeTabId: null,
     editorCursor: { line: 1, column: 1 },
     focusedFile: null,
     revealLine: null,
     inlineValuesEnabled: true,
     quickInput: null,
+    fileBrowser: null,
     contextMenu: null,
-    launchFile: null,
-    selectedConfigName: null,
 
     explorerEntries: {},
-    explorerExpanded: { '': true } as Record<string, boolean>,
+    explorerExpanded: { '': true },
     explorerLoading: {},
+    dwarfSources: [],
+    dwarfShowSystem: false,
 
     sourceContents: {},
     dirtyFiles: {},
@@ -128,46 +113,6 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
   }
 
   function saveTabInternal(tab: EditorTab): Promise<void> {
-    if (tab.kind === 'launch') {
-      const content = tab.launchContent ?? '';
-      return api
-        .saveLaunch(content, get().focusedFile)
-        .then((result) => {
-          set((state) => ({
-            launchFile: {
-              exists: result.exists,
-              path: result.path,
-              relativePath: result.relativePath,
-              configs: result.configs,
-              errors: result.errors,
-            },
-            selectedConfigName:
-              result.configs.some((config) => config.name === state.selectedConfigName)
-                ? state.selectedConfigName
-                : (result.configs[0]?.name ?? null),
-            editorTabs: state.editorTabs.map((entry) =>
-              entry.id === tab.id
-                ? { ...entry, dirty: false, launchContent: content, launchSavedContent: content }
-                : entry,
-            ),
-          }));
-          if (result.errors.length > 0) {
-            get().notify({
-              severity: 'error',
-              message: 'launch.json contains errors',
-              detail: result.errors.join('\n'),
-            });
-          }
-        })
-        .catch((error: unknown) => {
-          get().notify({
-            severity: 'error',
-            message: 'Could not save launch.json',
-            detail: error instanceof Error ? error.message : String(error),
-          });
-        });
-    }
-
     if (!tab.path) {
       return Promise.resolve();
     }
@@ -220,9 +165,7 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
         { label: "Don't Save", action: discard },
         { label: 'Cancel', action: () => get().setQuickInput(null) },
       ],
-      onSubmit: () => {
-        // The file name is not an input; the picker actions do the work.
-      },
+      onSubmit: () => undefined,
     });
   }
 
@@ -235,31 +178,25 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
         return;
       }
       try {
-        const [workspace, environment, launchFile] = await Promise.all([
-          api.workspace(),
-          api.environment(),
-          api.launch(),
-        ]);
+        const [workspace, environment] = await Promise.all([api.workspace(), api.environment()]);
         set({
-          workspace: { root: workspace.root, name: workspace.name },
+          workspace,
           environment: {
             gdbPath: environment.gdbPath,
             version: environment.version,
             available: environment.available,
           },
-          launchFile,
-          selectedConfigName: launchFile.configs[0]?.name ?? null,
           bootstrapped: true,
           outputLines: [
             {
               id: nextId('out'),
-              kind: 'info' as const,
-              text: `gdb-client 0.1.0 — workspace ${workspace.root}`,
+              kind: 'info',
+              text: `gdb-client — workspace: ${workspace.root ?? '(none, using DWARF sources)'}`,
               time: Date.now(),
             },
             {
               id: nextId('out'),
-              kind: 'info' as const,
+              kind: 'info',
               text: environment.available
                 ? `debug adapter: ${environment.version} (gdb --interpreter=dap)`
                 : 'debug adapter: gdb was not found on PATH',
@@ -274,19 +211,10 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
             detail: environment.error ?? 'Install gdb (version 14 or newer) and make sure it is on PATH.',
           });
         }
-        if (launchFile.errors.length > 0) {
-          get().notify({
-            severity: 'warning',
-            message: '.vscode/launch.json has errors',
-            detail: launchFile.errors.join('\n'),
-          });
+        ensureWelcomeTab();
+        if (workspace.root) {
+          await get().loadDirectory('');
         }
-        // Drop a stale welcome tab from a previous bootstrap attempt.
-        if (get().editorTabs.length === 0) {
-          const tab = welcomeTab();
-          set({ editorTabs: [tab], activeTabId: tab.id });
-        }
-        await get().loadDirectory('');
       } catch (error) {
         set({ bootstrapped: true });
         get().notify({
@@ -318,6 +246,14 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
 
     setQuickInput(input: QuickInputState | null) {
       set({ quickInput: input });
+    },
+
+    openFileBrowser(options) {
+      set({ fileBrowser: options });
+    },
+
+    closeFileBrowser() {
+      set({ fileBrowser: null });
     },
 
     setSidebarView(view) {
@@ -362,32 +298,39 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
       }
     },
 
-    async refreshLaunchConfigs(focusedFile) {
+    updateTargetDraft(patch) {
+      const next = { ...get().targetDraft, ...patch };
+      saveDraft(next);
+      set({ targetDraft: next });
+    },
+
+    async setWorkspaceRoot(root) {
       try {
-        const launchFile = await api.launch(focusedFile ?? get().focusedFile);
-        set((state) => ({
-          launchFile,
-          selectedConfigName: launchFile.configs.some(
-            (config) => config.name === state.selectedConfigName,
-          )
-            ? state.selectedConfigName
-            : (launchFile.configs[0]?.name ?? null),
-        }));
+        const workspace = await api.setWorkspace(root);
+        set({
+          workspace,
+          explorerEntries: {},
+          explorerExpanded: { '': true },
+          explorerLoading: {},
+        });
+        if (workspace.root) {
+          await get().loadDirectory('');
+        }
       } catch (error) {
         get().notify({
           severity: 'error',
-          message: 'Could not read .vscode/launch.json',
+          message: 'Could not open folder',
           detail: error instanceof Error ? error.message : String(error),
         });
       }
     },
 
-    selectConfig(name) {
-      set({ selectedConfigName: name });
+    setDwarfShowSystem(show) {
+      set({ dwarfShowSystem: show });
     },
 
     async loadDirectory(path) {
-      if (get().explorerLoading[path]) {
+      if (!get().workspace?.root || get().explorerLoading[path]) {
         return;
       }
       set((state) => ({
@@ -419,6 +362,10 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
     },
 
     async refreshExplorer() {
+      if (!get().workspace?.root) {
+        await controller.refreshDwarfSources();
+        return;
+      }
       const expanded = Object.entries(get().explorerExpanded)
         .filter(([, value]) => value)
         .map(([path]) => path)
@@ -482,63 +429,9 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
       }
     },
 
-    async openLaunchJson() {
-      const launchPath = get().launchFile?.path;
-      const workspaceRoot = get().workspace?.root;
-      if (!launchPath && !workspaceRoot) {
-        return;
-      }
-      const targetPath = launchPath ?? `${workspaceRoot}/.vscode/launch.json`;
-      const existing = get().editorTabs.find((tab) => tab.kind === 'launch');
-      if (existing && existing.dirty) {
-        set({ activeTabId: existing.id });
-        return;
-      }
-      let content = DEFAULT_LAUNCH_JSON;
-      let savedContent = DEFAULT_LAUNCH_JSON;
-      if (get().launchFile?.exists) {
-        try {
-          const file = await api.file(targetPath);
-          content = file.content;
-          savedContent = file.content;
-        } catch (error) {
-          get().notify({
-            severity: 'error',
-            message: 'Could not read launch.json',
-            detail: error instanceof Error ? error.message : String(error),
-          });
-          return;
-        }
-      }
-      if (existing) {
-        set((state) => ({
-          activeTabId: existing.id,
-          editorTabs: state.editorTabs.map((tab) =>
-            tab.id === existing.id
-              ? { ...tab, launchContent: content, launchSavedContent: savedContent, dirty: false }
-              : tab,
-          ),
-        }));
-        return;
-      }
-      const tab: EditorTab = {
-        id: nextId('tab'),
-        kind: 'launch',
-        title: 'launch.json',
-        path: targetPath,
-        pinned: true,
-        dirty: false,
-        launchContent: content,
-        launchSavedContent: savedContent,
-      };
-      set((state) => ({ editorTabs: [...state.editorTabs, tab], activeTabId: tab.id }));
-    },
-
     activateTab(id) {
       const tab = get().editorTabs.find((entry) => entry.id === id);
-      if (!tab) {
-        return;
-      }
+      if (!tab) return;
       set({
         activeTabId: id,
         focusedFile: tab.kind === 'source' ? (tab.path ?? null) : get().focusedFile,
@@ -547,9 +440,7 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
 
     closeTab(id) {
       const tab = get().editorTabs.find((entry) => entry.id === id);
-      if (!tab) {
-        return;
-      }
+      if (!tab) return;
       if (tab.dirty) {
         confirmClose(tab);
         return;
@@ -595,27 +486,12 @@ export const useDebugStore = create<DebugStore>()((set, get) => {
 
     async saveTab(id) {
       const tab = get().editorTabs.find((entry) => entry.id === id);
-      if (!tab) {
-        return;
-      }
-      await saveTabInternal(tab);
+      if (tab) await saveTabInternal(tab);
     },
 
     async saveActiveTab() {
       const activeTabId = get().activeTabId;
-      if (activeTabId) {
-        await get().saveTab(activeTabId);
-      }
-    },
-
-    updateLaunchContent(tabId, content) {
-      set((state) => ({
-        editorTabs: state.editorTabs.map((tab) =>
-          tab.id === tabId && tab.kind === 'launch'
-            ? { ...tab, launchContent: content, dirty: content !== (tab.launchSavedContent ?? '') }
-            : tab,
-        ),
-      }));
+      if (activeTabId) await get().saveTab(activeTabId);
     },
 
     updateSourceContent(path, content, dirty) {

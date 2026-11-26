@@ -1,8 +1,7 @@
+// AGENT SAFETY: 个人自用软件
 /**
  * Types shared by the Node backend and the browser front end.
- *
- * Keep this module free of runtime code and of Node-only imports: it is
- * compiled into both bundles.
+ * Keep this module free of runtime code and Node-only imports.
  */
 
 export interface FileEntry {
@@ -22,55 +21,25 @@ export interface FileContent {
   binary: boolean;
 }
 
-export interface SetupCommand {
-  text: string;
-  description?: string;
-  ignoreFailures?: boolean;
-}
-
-export type LaunchRequestKind = 'launch' | 'attach';
-
-/** Where the inferior's stdio lives. VS Code calls this "console". */
-export type StartupConsole = 'internalConsole' | 'integratedTerminal';
-
-export interface NormalizedLaunchConfig {
-  index: number;
-  name: string;
-  type: string;
-  request: LaunchRequestKind;
-  program?: string;
-  args: string[];
-  cwd: string;
-  env?: Record<string, string>;
-  stopAtBeginningOfMainSubprogram: boolean;
-  stopOnEntry: boolean;
-  console: StartupConsole;
-  miDebuggerPath: string;
-  miDebuggerArgs: string[];
-  setupCommands: SetupCommand[];
-  sourceFileMap: Record<string, string>;
-  target?: string;
-  pid?: number;
-  /** The configuration asked the IDE to pick a process (${command:pickProcess}). */
-  pickProcess: boolean;
-  warnings: string[];
-}
-
-export interface LaunchFileResult {
-  exists: boolean;
-  /** Absolute path to .vscode/launch.json. */
-  path: string;
-  relativePath: string;
-  configs: NormalizedLaunchConfig[];
-  errors: string[];
-}
-
-export interface ProcessInfo {
-  pid: number;
-  name: string;
-  cmdline: string;
-  exe: string | null;
-}
+export type DebugTarget =
+  | {
+      mode: 'local';
+      program: string;
+      args: string[];
+      cwd?: string;
+      stopAtEntry: boolean;
+      useTerminal: boolean;
+      gdbPath?: string;
+    }
+  | {
+      mode: 'remote';
+      /** Remote target address, e.g. 127.0.0.1:1234 or :1234 */
+      target: string;
+      /** Optional local ELF with symbols (e.g. vmlinux or firmware.elf). */
+      program?: string;
+      gdbPath?: string;
+      setupCommands?: string[];
+    };
 
 export interface EnvironmentInfo {
   gdbPath: string;
@@ -83,12 +52,26 @@ export interface EnvironmentInfo {
 }
 
 export interface WorkspaceInfo {
-  root: string;
+  root: string | null;
+  name: string | null;
+}
+
+export interface FsEntry {
   name: string;
+  path: string;
+  type: 'file' | 'directory';
+}
+
+export interface FsListResult {
+  dir: string;
+  parent: string | null;
+  home: string;
+  entries: FsEntry[];
 }
 
 /** Transport-level request that spawns gdb for one WebSocket connection. */
 export interface StartSessionRequest {
+  mode?: 'local' | 'remote';
   gdbPath?: string;
   gdbArgs?: string[];
   program?: string;

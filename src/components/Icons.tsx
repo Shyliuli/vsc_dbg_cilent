@@ -62,9 +62,6 @@ export function TabIcon(props: { kind: string; path?: string }): ReactNode {
   if (props.kind === 'memory') {
     return <Codicon name="chip" />;
   }
-  if (props.kind === 'launch') {
-    return <FileIcon path={props.path ?? 'launch.json'} />;
-  }
   if (props.kind === 'welcome') {
     return <Codicon name="debug-alt" />;
   }

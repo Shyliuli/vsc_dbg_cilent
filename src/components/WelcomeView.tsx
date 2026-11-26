@@ -1,14 +1,14 @@
+// AGENT SAFETY: 个人自用软件
 import type { ReactNode } from 'react';
 
 import { runCommand } from '../commands.ts';
-import { basename } from '../debug/format.ts';
 import { useDebugStore } from '../debug/store.ts';
 import { openCommandPalette } from '../ui/events.ts';
 import { Codicon } from './Icons.tsx';
 
 const SHORTCUTS: Array<[string, string]> = [
   ['F5', 'Start / Continue'],
-  ['Shift+F5', 'Stop'],
+  ['Shift+F5', 'Stop / Disconnect'],
   ['Ctrl+Shift+F5', 'Restart'],
   ['F9', 'Toggle breakpoint'],
   ['F10 / F11', 'Step over / into'],
@@ -22,20 +22,10 @@ const SHORTCUTS: Array<[string, string]> = [
 export function WelcomeView(): ReactNode {
   const workspace = useDebugStore((state) => state.workspace);
   const environment = useDebugStore((state) => state.environment);
-  const launchFile = useDebugStore((state) => state.launchFile);
+  const setSidebarView = useDebugStore((state) => state.setSidebarView);
   const startDebugging = useDebugStore((state) => state.startDebugging);
-  const openLaunchJson = useDebugStore((state) => state.openLaunchJson);
-  const selectConfig = useDebugStore((state) => state.selectConfig);
-
-  const configs = launchFile?.configs ?? [];
-
-  const start = () => {
-    if (configs.length === 0) {
-      void openLaunchJson();
-      return;
-    }
-    void startDebugging(configs[0]?.name);
-  };
+  const openFileBrowser = useDebugStore((state) => state.openFileBrowser);
+  const setWorkspaceRoot = useDebugStore((state) => state.setWorkspaceRoot);
 
   return (
     <div className="welcome">
@@ -44,8 +34,7 @@ export function WelcomeView(): ReactNode {
         <div>
           <h1>gdb-client</h1>
           <p className="welcome-subtitle">
-            Debug C and C++ with gdb through the Debug Adapter Protocol, in a VS Code-style
-            workbench.
+            Local binary or remote QEMU/gdbserver debugging over gdb --interpreter=dap.
           </p>
         </div>
       </div>
@@ -53,13 +42,30 @@ export function WelcomeView(): ReactNode {
       <div className="welcome-columns">
         <section className="welcome-section">
           <h2>Start</h2>
-          <button className="welcome-primary" onClick={start}>
+          <button className="welcome-primary" onClick={() => void startDebugging()}>
             <Codicon name="play" />
-            <span>Run and Debug</span>
+            <span>Start Debugging (F5)</span>
           </button>
-          <button className="welcome-link" onClick={() => void openLaunchJson()}>
-            <Codicon name="gear" />
-            <span>Open launch.json</span>
+          <button className="welcome-link" onClick={() => setSidebarView('debug')}>
+            <Codicon name="debug-alt" />
+            <span>Configure Local / Remote Target</span>
+          </button>
+          <button
+            className="welcome-link"
+            onClick={() =>
+              openFileBrowser({
+                mode: 'directory',
+                title: 'Open Project Folder',
+                initialPath: workspace?.root ?? undefined,
+                onSelect: (chosen) => {
+                  setSidebarView('explorer');
+                  void setWorkspaceRoot(chosen);
+                },
+              })
+            }
+          >
+            <Codicon name="folder-opened" />
+            <span>Open Project Folder (Optional)</span>
           </button>
           <button className="welcome-link" onClick={openCommandPalette}>
             <Codicon name="search" />
@@ -70,42 +76,6 @@ export function WelcomeView(): ReactNode {
             <Codicon name="debug-line-by-line" />
             <span>Open Disassembly View</span>
           </button>
-          <button className="welcome-link" onClick={() => runCommand('help.shortcuts')}>
-            <Codicon name="keyboard" />
-            <span>Keyboard Shortcuts</span>
-          </button>
-        </section>
-
-        <section className="welcome-section">
-          <h2>Configurations</h2>
-          {configs.length === 0 ? (
-            <p className="welcome-hint">
-              No launch configurations yet.{' '}
-              <button className="link" onClick={() => void openLaunchJson()}>
-                Create launch.json
-              </button>{' '}
-              to describe how your program should start.
-            </p>
-          ) : (
-            configs.map((config) => (
-              <button
-                key={`${config.name}-${config.index}`}
-                className="welcome-recent"
-                onClick={() => {
-                  selectConfig(config.name);
-                  void startDebugging(config.name);
-                }}
-                title={config.warnings.join('\n') || undefined}
-              >
-                <Codicon name={config.request === 'attach' ? 'debug-alt' : 'play'} />
-                <span className="welcome-recent-name">{config.name}</span>
-                <span className="welcome-recent-detail">
-                  {config.request} ·{' '}
-                  {config.program ? basename(config.program) : config.target ?? 'pick a process'}
-                </span>
-              </button>
-            ))
-          )}
         </section>
 
         <section className="welcome-section">
@@ -124,8 +94,8 @@ export function WelcomeView(): ReactNode {
           <h2>Environment</h2>
           <div className="welcome-info">
             <div>
-              <span className="welcome-info-label">Workspace</span>
-              <span className="welcome-info-value">{workspace?.root ?? 'not connected'}</span>
+              <span className="welcome-info-label">Project Folder</span>
+              <span className="welcome-info-value">{workspace?.root ?? '(none — DWARF sources)'}</span>
             </div>
             <div>
               <span className="welcome-info-label">Debug adapter</span>
@@ -137,18 +107,8 @@ export function WelcomeView(): ReactNode {
               <span className="welcome-info-label">Protocol</span>
               <span className="welcome-info-value">Debug Adapter Protocol over gdb --interpreter=dap</span>
             </div>
-            <div>
-              <span className="welcome-info-label">launch.json</span>
-              <span className="welcome-info-value">
-                {launchFile?.exists ? launchFile.relativePath : 'not created yet'}
-              </span>
-            </div>
           </div>
         </section>
-      </div>
-
-      <div className="welcome-footer">
-        The debugger is implemented as a browser DAP client; gdb is the adapter.
       </div>
     </div>
   );

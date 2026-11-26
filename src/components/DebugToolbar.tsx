@@ -12,7 +12,7 @@ interface ToolbarButton {
 
 export function DebugToolbar(): ReactNode {
   const status = useDebugStore((state) => state.status);
-  const activeConfig = useDebugStore((state) => state.activeConfig);
+  const activeTarget = useDebugStore((state) => state.activeTarget);
   const stopKind = useDebugStore((state) => state.stopKind);
   const frames = useDebugStore((state) => state.frames);
   const selectedFrameId = useDebugStore((state) => state.selectedFrameId);
@@ -60,9 +60,9 @@ export function DebugToolbar(): ReactNode {
       onClick: () => void restartDebugging(),
     },
     {
-      icon: activeConfig?.request === 'attach' ? 'debug-disconnect' : 'debug-stop',
+      icon: activeTarget?.mode === 'remote' ? 'debug-disconnect' : 'debug-stop',
       title:
-        activeConfig?.request === 'attach' ? 'Disconnect (Shift+F5)' : 'Stop (Shift+F5)',
+        activeTarget?.mode === 'remote' ? 'Disconnect (Shift+F5)' : 'Stop (Shift+F5)',
       disabled: false,
       onClick: () => void stopDebugging(),
     },

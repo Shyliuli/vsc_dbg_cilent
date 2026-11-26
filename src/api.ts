@@ -1,9 +1,9 @@
+// AGENT SAFETY: 个人自用软件
 import type {
   EnvironmentInfo,
   FileContent,
   FileEntry,
-  LaunchFileResult,
-  ProcessInfo,
+  FsListResult,
   WorkspaceInfo,
 } from '../shared/types.ts';
 
@@ -40,6 +40,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 export const api = {
   workspace: () => request<WorkspaceInfo>('GET', '/api/workspace'),
+  setWorkspace: (root: string | null) => request<WorkspaceInfo>('PUT', '/api/workspace', { root }),
   environment: () => request<EnvironmentInfo>('GET', '/api/environment'),
   tree: (path: string) =>
     request<{ entries: FileEntry[] }>('GET', `/api/tree?path=${encodeURIComponent(path)}`),
@@ -48,17 +49,13 @@ export const api = {
     request<FileContent>('GET', `/api/file?path=${encodeURIComponent(path)}`),
   saveFile: (path: string, content: string) =>
     request<FileContent>('PUT', '/api/file', { path, content }),
-  launch: (focusedFile?: string | null) =>
-    request<LaunchFileResult>(
-      'GET',
-      `/api/launch${focusedFile ? `?file=${encodeURIComponent(focusedFile)}` : ''}`,
-    ),
-  saveLaunch: (content: string, focusedFile?: string | null) =>
-    request<LaunchFileResult & { saved: true }>('PUT', '/api/launch', {
-      content,
-      file: focusedFile ?? undefined,
-    }),
-  processes: () => request<{ processes: ProcessInfo[] }>('GET', '/api/processes'),
+  fs: (dir?: string, showHidden = false) => {
+    const params = new URLSearchParams();
+    if (dir) params.set('dir', dir);
+    if (showHidden) params.set('showHidden', '1');
+    const query = params.toString();
+    return request<FsListResult>('GET', `/api/fs${query ? `?${query}` : ''}`);
+  },
 };
 
 export function dapSocketUrl(): string {

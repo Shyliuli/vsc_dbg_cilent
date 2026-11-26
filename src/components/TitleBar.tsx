@@ -32,7 +32,7 @@ function menuDefinitions(): MenuDefinition[] {
     {
       label: 'File',
       entries: [
-        { command: 'file.openLaunchJson' },
+        { command: 'file.openFolder' },
         { separator: true },
         { command: 'file.save' },
         { command: 'file.saveAll' },
@@ -69,7 +69,6 @@ function menuDefinitions(): MenuDefinition[] {
         { command: 'view.explorer' },
         { command: 'view.debug' },
         { separator: true },
-        { command: 'view.problems' },
         { command: 'view.output' },
         { command: 'view.debugConsole' },
         { command: 'view.terminal' },
@@ -109,7 +108,6 @@ function menuDefinitions(): MenuDefinition[] {
         { separator: true },
         { command: 'debug.openDisassembly' },
         { command: 'debug.viewMemory' },
-        { command: 'debug.addConfiguration' },
       ],
     },
     {

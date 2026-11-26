@@ -1,36 +1,45 @@
+// AGENT SAFETY: 个人自用软件
 import { api } from '../api.ts';
 import type { DapClient } from '../dap/client.ts';
 import type { DebugStore } from './types.ts';
-
-/**
- * Module-level runtime handles that must not live in React state.
- */
-
-let activeClient: DapClient | null = null;
-let generation = 0;
-let idCounter = 0;
-const fileTextCache = new Map<string, string>();
 
 export type SetState = (
   partial: Partial<DebugStore> | ((state: DebugStore) => Partial<DebugStore>),
 ) => void;
 export type GetState = () => DebugStore;
 
-export function nextId(prefix: string): string {
-  return `${prefix}-${++idCounter}`;
+let activeClient: DapClient | null = null;
+let sessionGeneration = 0;
+let sequence = 1;
+let evalInFlight = 0;
+
+export function beginEval(): void {
+  evalInFlight += 1;
 }
 
-export function beginSession(): number {
-  generation++;
-  return generation;
+export function endEval(): void {
+  evalInFlight = Math.max(0, evalInFlight - 1);
+}
+
+export function isEvaluating(): boolean {
+  return evalInFlight > 0;
+}
+
+export function nextId(prefix: string): string {
+  return `${prefix}-${sequence++}`;
 }
 
 export function currentGeneration(): number {
-  return generation;
+  return sessionGeneration;
+}
+
+export function beginSession(): number {
+  sessionGeneration += 1;
+  return sessionGeneration;
 }
 
 export function endSession(): void {
-  generation++;
+  sessionGeneration += 1;
 }
 
 export function setActiveClient(client: DapClient | null): void {
@@ -41,9 +50,10 @@ export function getActiveClient(): DapClient | null {
   return activeClient;
 }
 
-/** Evaluate expressions for inline value hints; the active client is required. */
-export function requireClient(): DapClient | null {
-  return activeClient;
+const fileTextCache = new Map<string, string>();
+
+export function setCachedFileText(path: string, content: string): void {
+  fileTextCache.set(path, content);
 }
 
 export async function getFileText(path: string): Promise<string | null> {
@@ -53,17 +63,12 @@ export async function getFileText(path: string): Promise<string | null> {
   }
   try {
     const file = await api.file(path);
-    fileTextCache.set(path, file.content);
-    return file.content;
+    if (!file.binary) {
+      fileTextCache.set(path, file.content);
+      return file.content;
+    }
   } catch {
-    return null;
+    // Missing or unreadable source file; callers treat null as unavailable.
   }
-}
-
-export function setCachedFileText(path: string, text: string): void {
-  fileTextCache.set(path, text);
-}
-
-export function invalidateFileText(path: string): void {
-  fileTextCache.delete(path);
+  return null;
 }

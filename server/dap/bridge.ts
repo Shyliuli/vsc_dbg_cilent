@@ -1,28 +1,19 @@
+// AGENT SAFETY: 个人自用软件
 import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { WebSocket } from 'ws';
 
-import type { StartSessionRequest } from '../../shared/types.ts';
+import type { StartSessionRequest, TraceEntry } from '../../shared/types.ts';
 import { GdbSession, assertExecutable, type GdbExitInfo } from './gdbSession.ts';
 import type { DapMessage } from './framing.ts';
 import { PtyBridge } from '../ptyBridge.ts';
-
-interface TraceEntry {
-  time: string;
-  direction: 'client' | 'adapter' | 'stderr';
-  message: DapMessage | string;
-}
 
 const MAX_TRACE_ENTRIES = 1500;
 const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024 * 1024;
 
 /**
  * Bridges one browser WebSocket to one gdb DAP process.
- *
- * Browser -> server messages are plain DAP JSON objects. Server -> browser
- * messages are either DAP JSON objects forwarded from gdb or `control`
- * messages describing the transport itself (start-up, exit, stderr, trace).
  */
 export class DapBridge {
   private session: GdbSession | null = null;
@@ -32,11 +23,11 @@ export class DapBridge {
   private startRequest: StartSessionRequest | null = null;
 
   private readonly ws: WebSocket;
-  private readonly workspaceRoot: string;
+  private readonly getWorkspaceRoot: () => string | null;
 
-  constructor(ws: WebSocket, workspaceRoot: string) {
+  constructor(ws: WebSocket, getWorkspaceRoot: () => string | null) {
     this.ws = ws;
-    this.workspaceRoot = workspaceRoot;
+    this.getWorkspaceRoot = getWorkspaceRoot;
     ws.on('message', (data, isBinary) => {
       void this.handleMessage(data, isBinary);
     });
@@ -99,9 +90,7 @@ export class DapBridge {
         } else if (this.pty) {
           this.pty.write(Buffer.from(body.data, 'base64'));
         } else {
-          this.sendControl('error', {
-            message: 'this session has no integrated terminal (console is internalConsole)',
-          });
+          this.sendControl('error', { message: 'this session has no integrated terminal' });
         }
       } else if (message.command === 'terminalResize') {
         const body = message.body as { cols?: unknown; rows?: unknown } | undefined;
@@ -208,21 +197,35 @@ export class DapBridge {
   }
 
   private async resolveStartRequest(request: StartSessionRequest) {
-    const cwdInput = typeof request.cwd === 'string' && request.cwd.length > 0 ? request.cwd : '.';
-    const cwd = path.resolve(this.workspaceRoot, cwdInput);
+    const baseDir = this.getWorkspaceRoot() ?? process.cwd();
+    const rawProgram =
+      typeof request.program === 'string' && request.program.trim().length > 0
+        ? request.program.trim()
+        : undefined;
+
+    let cwd: string;
+    if (typeof request.cwd === 'string' && request.cwd.trim().length > 0) {
+      cwd = path.resolve(baseDir, request.cwd.trim());
+    } else if (rawProgram && path.isAbsolute(rawProgram)) {
+      cwd = path.dirname(rawProgram);
+    } else {
+      cwd = baseDir;
+    }
+
     const cwdInfo = await stat(cwd).catch(() => null);
     if (!cwdInfo?.isDirectory()) {
       throw new Error(`working directory does not exist: ${cwd}`);
     }
 
     let program: string | undefined;
-    if (typeof request.program === 'string' && request.program.length > 0) {
-      program = path.resolve(cwd, request.program);
+    if (rawProgram) {
+      program = path.resolve(cwd, rawProgram);
       const info = await stat(program).catch(() => null);
       if (!info?.isFile()) {
         throw new Error(`program does not exist: ${program}`);
       }
-      if (process.platform !== 'win32') {
+      // Remote targets (e.g. QEMU vmlinux or bare-metal ELF) only need symbols, not +x.
+      if (request.mode !== 'remote' && process.platform !== 'win32') {
         try {
           await access(program, constants.X_OK);
         } catch {
@@ -232,10 +235,12 @@ export class DapBridge {
     }
 
     const gdbPathInput =
-      typeof request.gdbPath === 'string' && request.gdbPath.length > 0 ? request.gdbPath : 'gdb';
+      typeof request.gdbPath === 'string' && request.gdbPath.trim().length > 0
+        ? request.gdbPath.trim()
+        : 'gdb';
     const gdbPath =
       gdbPathInput.includes('/') || gdbPathInput.includes('\\')
-        ? path.resolve(this.workspaceRoot, gdbPathInput)
+        ? path.resolve(baseDir, gdbPathInput)
         : gdbPathInput;
     if (gdbPath.includes('/') || gdbPath.includes('\\')) {
       await assertExecutable(gdbPath);
@@ -257,7 +262,6 @@ export class DapBridge {
       program: this.startRequest?.program ?? null,
     });
     void this.disposePty();
-    // Give the socket a moment to flush the control message before closing.
     setTimeout(() => {
       if (this.ws.readyState === this.ws.OPEN) {
         this.ws.close(1000, 'gdb exited');
@@ -279,7 +283,6 @@ export class DapBridge {
     }
   }
 
-  /** Stop debugging and release the socket; used on server shutdown. */
   async shutdown(): Promise<void> {
     await this.handleClose('server shutdown');
     try {

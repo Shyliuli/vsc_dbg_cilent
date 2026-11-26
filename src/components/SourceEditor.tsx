@@ -42,7 +42,7 @@ export function SourceEditor(props: { tab: EditorTab }): ReactNode {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorationIdsRef = useRef<string[]>([]);
-  const inlineWidgetsRef = useRef<monaco.editor.IContentWidget[]>([]);
+  const inlineDecorationIdsRef = useRef<string[]>([]);
   const savedVersionRef = useRef<number>(0);
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'binary'>('loading');
   const [error, setError] = useState<string | null>(null);
@@ -381,42 +381,45 @@ export function SourceEditor(props: { tab: EditorTab }): ReactNode {
     decorationIdsRef.current = editor.deltaDecorations(decorationIdsRef.current, decorations);
   }, [breakpoints, frames, selectedFrameId, status, path, state]);
 
-  // Inline values are rendered as content widgets so they survive scrolling
-  // and re-layout exactly where the expression ends.
+  // Render inline values cleanly at the end of the stopped line (like VS Code),
+  // never overlaid on top of source text.
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor) {
+    const model = editor?.getModel();
+    if (!editor || !model) {
       return;
     }
-    for (const widget of inlineWidgetsRef.current) {
-      editor.removeContentWidget(widget);
-    }
-    inlineWidgetsRef.current = [];
     if (state !== 'ready' || status !== 'stopped') {
+      inlineDecorationIdsRef.current = editor.deltaDecorations(inlineDecorationIdsRef.current, []);
       return;
     }
-    for (const value of inlineValues) {
-      const node = document.createElement('span');
-      node.className = 'inline-value-widget';
-      node.textContent = ` = ${truncate(value.value, 60)}`;
-      const widget: monaco.editor.IContentWidget = {
-        getId: () => `inline-${value.line}-${value.startColumn}`,
-        getDomNode: () => node,
-        getPosition: () => ({
-          position: { lineNumber: value.line, column: value.endColumn },
-          preference: [monaco.editor.ContentWidgetPositionPreference.EXACT],
-        }),
-      };
-      editor.addContentWidget(widget);
-      inlineWidgetsRef.current.push(widget);
-    }
-    return () => {
-      for (const widget of inlineWidgetsRef.current) {
-        editor.removeContentWidget(widget);
+    const byLine = new Map<number, string[]>();
+    for (const item of inlineValues) {
+      if (item.path !== path || item.line < 1 || item.line > model.getLineCount()) {
+        continue;
       }
-      inlineWidgetsRef.current = [];
-    };
-  }, [inlineValues, status, state]);
+      const list = byLine.get(item.line) ?? [];
+      list.push(`${item.name} = ${truncate(item.value, 60)}`);
+      byLine.set(item.line, list);
+    }
+    const decorations: monaco.editor.IModelDeltaDecoration[] = [];
+    for (const [line, parts] of byLine) {
+      const endColumn = model.getLineMaxColumn(line);
+      decorations.push({
+        range: new monaco.Range(line, endColumn, line, endColumn),
+        options: {
+          after: {
+            content: `   ${parts.join(', ')}`,
+            inlineClassName: 'inline-value',
+          },
+        },
+      });
+    }
+    inlineDecorationIdsRef.current = editor.deltaDecorations(
+      inlineDecorationIdsRef.current,
+      decorations,
+    );
+  }, [inlineValues, status, state, path]);
 
   useEffect(() => {
     if (!revealLine || revealLine.path !== path) {

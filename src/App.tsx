@@ -6,6 +6,7 @@ import { ActivityBar } from './components/ActivityBar.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { ContextMenu } from './components/ContextMenu.tsx';
 import { EditorArea } from './components/EditorArea.tsx';
+import { FileBrowserModal } from './components/FileBrowserModal.tsx';
 import { Notifications } from './components/Notifications.tsx';
 import { QuickInput } from './components/QuickInput.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -52,6 +53,10 @@ export function App() {
           return;
         }
         const state = useDebugStore.getState();
+        if (state.fileBrowser) {
+          state.closeFileBrowser();
+          return;
+        }
         if (state.quickInput) {
           state.setQuickInput(null);
           return;
@@ -168,6 +173,7 @@ export function App() {
       <StatusBar />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <QuickInput />
+      <FileBrowserModal />
       <ContextMenu />
       <Notifications />
     </div>

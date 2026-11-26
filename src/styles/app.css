@@ -447,11 +447,51 @@
   height: 22px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 8px;
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   color: var(--fg-dim);
+}
+
+.explorer-inline-action {
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.explorer-folder-form {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 6px;
+}
+
+.explorer-folder-form input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  background: var(--input-bg, #3c3c3c);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.explorer-folder-form button {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--fg-dim);
+}
+
+.explorer-folder-form button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
 }
 
 .explorer-root {
@@ -899,8 +939,7 @@ button.statusbar-item:hover {
 .inline-value {
   color: var(--fg-dim);
   font-style: italic;
-  margin-left: 6px;
-  opacity: 0.9;
+  opacity: 0.85;
 }
 
 /* =============================================================== debug view */
@@ -913,83 +952,97 @@ button.statusbar-item:hover {
   padding: 8px 10px 12px;
 }
 
-.debug-config-row {
+.debug-target-form {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.debug-mode-tabs {
+  display: flex;
   gap: 4px;
-}
-
-.config-select {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  font-size: 12.5px;
-  padding: 0 4px;
-}
-
-.debug-config-row button {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 2px;
   border-radius: 4px;
+}
+
+.debug-mode-tab {
+  flex: 1;
+  height: 24px;
+  font-size: 12px;
+  border-radius: 3px;
   color: var(--fg-dim);
 }
 
-.debug-config-row button:hover {
-  background: rgba(255, 255, 255, 0.1);
+.debug-mode-tab.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.debug-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+
+.debug-field input,
+.debug-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  font-size: 12px;
+  font-family: var(--mono);
+  background: var(--input-bg, #3c3c3c);
   color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  resize: vertical;
 }
 
-.debug-start-button {
-  background: var(--accent) !important;
-  color: #ffffff !important;
-  border-radius: 4px;
+.debug-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
 }
 
-.debug-start-button:hover {
-  background: var(--accent-hover) !important;
+.debug-checks label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.debug-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .debug-start-hero {
-  width: 100%;
-  height: 32px;
+  flex: 1;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   background: var(--accent);
   color: #ffffff;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .debug-start-hero:hover {
   background: var(--accent-hover);
 }
 
-.debug-start-hint {
-  margin-top: 8px;
+.debug-advanced-toggle {
   font-size: 11.5px;
-  color: var(--fg-dim);
-  line-height: 1.5;
-}
-
-.debug-error-box {
-  margin-top: 8px;
-  padding: 6px 8px;
-  border-left: 2px solid var(--error);
-  background: rgba(241, 76, 76, 0.08);
-  font-size: 11.5px;
-}
-
-.debug-error-title {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--error);
-  margin-bottom: 4px;
+  white-space: nowrap;
 }
 
 .debug-error-line {
@@ -2657,4 +2710,218 @@ button.statusbar-item:hover {
 .breakpoint-row.hit {
   background: rgba(0, 120, 212, 0.16);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* ========================================================= file browser == */
+
+.debug-field-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.debug-field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.debug-browse-btn {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.debug-browse-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--fg);
+}
+
+.file-browser-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-browser-modal {
+  width: min(620px, 92vw);
+  height: min(500px, 82vh);
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.file-browser-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-browser-title {
+  font-size: 13px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.file-browser-host {
+  font-size: 11px;
+  color: var(--fg-dim);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.file-browser-header button {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--fg-dim);
+}
+
+.file-browser-header button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+}
+
+.file-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-browser-bar button {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+}
+
+.file-browser-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fg);
+}
+
+.file-browser-bar button:disabled {
+  opacity: 0.4;
+}
+
+.file-browser-bar input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-family: var(--mono);
+  background: var(--input-bg, #3c3c3c);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.file-browser-hidden-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-browser-error {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--error);
+  background: rgba(241, 76, 76, 0.1);
+  border-bottom: 1px solid var(--border);
+}
+
+.file-browser-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.file-browser-row {
+  padding: 0 12px;
+  height: 26px;
+}
+
+.file-browser-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.file-browser-selection {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-family: var(--mono);
+  color: var(--fg-dim);
+}
+
+.file-browser-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.file-browser-cancel,
+.file-browser-confirm {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.file-browser-cancel {
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.file-browser-cancel:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.file-browser-confirm {
+  color: #ffffff;
+  background: var(--accent);
+}
+
+.file-browser-confirm:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.file-browser-confirm:disabled {
+  opacity: 0.45;
 }

@@ -1,3 +1,4 @@
+// AGENT SAFETY: 个人自用软件
 import { readdir, readFile, realpath, stat, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -56,26 +57,47 @@ export function languageForPath(filePath: string): string {
 /**
  * Filesystem access for the debugger front end.
  *
- * Read access is unrestricted (stack frames routinely point into system
- * headers outside the workspace). Write access is restricted to the workspace,
- * because the only writable surfaces are source files and launch.json.
+ * Workspace root is optional: reading absolute paths always works (for DWARF
+ * sources and system headers), while directory browsing and writing require an
+ * active workspace root.
  */
 export class Workspace {
-  readonly root: string;
+  root: string | null;
 
-  constructor(root: string) {
+  constructor(root: string | null) {
     this.root = root;
   }
 
-  /** Resolve a workspace-relative path, rejecting escapes. */
+  async setRoot(nextRoot: string | null): Promise<string | null> {
+    if (!nextRoot || nextRoot.trim().length === 0) {
+      this.root = null;
+      return null;
+    }
+    const resolved = path.resolve(nextRoot.trim());
+    const info = await stat(resolved).catch(() => null);
+    if (!info?.isDirectory()) {
+      throw new Error(`not a directory: ${resolved}`);
+    }
+    this.root = resolved;
+    return resolved;
+  }
+
+  private requireRoot(): string {
+    if (!this.root) {
+      throw new Error('no workspace folder is open');
+    }
+    return this.root;
+  }
+
   resolveInside(relativePath: string): string {
+    const root = this.requireRoot();
     if (typeof relativePath !== 'string' || relativePath.length === 0) {
       throw new Error('path is required');
     }
     if (path.isAbsolute(relativePath)) {
       throw new Error(`expected a workspace-relative path, got: ${relativePath}`);
     }
-    const resolved = path.resolve(this.root, relativePath);
+    const resolved = path.resolve(root, relativePath);
     if (!this.contains(resolved)) {
       throw new Error(`path escapes the workspace: ${relativePath}`);
     }
@@ -83,16 +105,20 @@ export class Workspace {
   }
 
   contains(absolutePath: string): boolean {
+    if (!this.root) {
+      return false;
+    }
     const resolved = path.resolve(absolutePath);
     return resolved === this.root || resolved.startsWith(this.root + path.sep);
   }
 
   toRelative(absolutePath: string): string {
-    return path.relative(this.root, absolutePath);
+    return path.relative(this.requireRoot(), absolutePath);
   }
 
   async list(relativeDirectory = ''): Promise<FileEntry[]> {
-    const directory = relativeDirectory ? this.resolveInside(relativeDirectory) : this.root;
+    const root = this.requireRoot();
+    const directory = relativeDirectory ? this.resolveInside(relativeDirectory) : root;
     const info = await stat(directory).catch(() => null);
     if (!info?.isDirectory()) {
       throw new Error(`not a directory: ${relativeDirectory || '.'}`);
@@ -127,8 +153,8 @@ export class Workspace {
     return result;
   }
 
-  /** All files in the workspace, for the "Go to File" picker. */
   async listFiles(limit = 5000): Promise<string[]> {
+    const root = this.requireRoot();
     const files: string[] = [];
     const walk = async (directory: string, depth: number): Promise<void> => {
       if (files.length >= limit || depth > 12) {
@@ -152,16 +178,15 @@ export class Workspace {
         }
       }
     };
-    await walk(this.root, 0);
+    await walk(root, 0);
     files.sort();
     return files;
   }
 
-  /** Read a text file. Relative paths resolve against the workspace root. */
   async readText(requestedPath: string): Promise<FileContent> {
     const absolute = path.isAbsolute(requestedPath)
       ? path.resolve(requestedPath)
-      : path.resolve(this.root, requestedPath);
+      : path.resolve(this.requireRoot(), requestedPath);
     const info = await stat(absolute).catch(() => null);
     if (!info) {
       throw new Error(`file not found: ${requestedPath}`);
@@ -186,12 +211,12 @@ export class Workspace {
     };
   }
 
-  /** Write a text file. Only paths inside the workspace are writable. */
   async writeText(requestedPath: string, content: string): Promise<FileContent> {
+    const root = this.requireRoot();
     if (typeof content !== 'string') {
       throw new Error('content must be a string');
     }
-    const absolute = path.resolve(this.root, requestedPath);
+    const absolute = path.resolve(root, requestedPath);
     if (!this.contains(absolute)) {
       throw new Error(`refusing to write outside the workspace: ${requestedPath}`);
     }
